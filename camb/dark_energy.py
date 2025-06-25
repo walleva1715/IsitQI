@@ -1,4 +1,4 @@
-from ctypes import POINTER, byref, c_bool, c_double, c_int
+from ctypes import POINTER, byref, c_bool, c_double, c_int, c_char_p
 
 from .baseconfig import AllocatableArrayDouble, CAMBError, F2003Class, f_pointer, fortran_class, np, numpy_1d
 
@@ -229,6 +229,42 @@ class EarlyQuintessence(Quintessence):
             self.zc = zc
             self.fde_zc = fde_zc
 
+@fortran_class
+class ExponentialQuintessence(Quintessence):
+    r"""
+    V(\phi) = V_0 * exp(-gamma * phi**n_exp)
+    """
+    _fields_ = [
+        # --- IMPORTANT: Inherited fields from Quintessence (TQuintessence in Fortran) ---
+        # These must match the exact order and type of public fields in TQuintessence
+        ("V0",  c_double, "V_0"),
+        ("gamma",  c_double, "gamma"),
+        ("n_exp",  c_double, "n_exp"),
+        ("omega_tol",  c_double, "omega_tol"),
+        ("frac_lambda0",  c_double, "frac_lambda0"),
+        ("npoints",  c_int, "npoints"),
+        ("min_steps_per_osc",  c_int, "min_steps_per_osc"),
+        ("fde",  AllocatableArrayDouble, "fde"),
+        ("ddfde",  AllocatableArrayDouble, "ddfde"),
+        ("search_for_initialphi",  c_bool, "search_for_initialphi"),
+        ("init_failed_flag",  c_bool, "init_failed_flag"),
+
+    ]
+    _fortran_class_module_ = 'Quintessence'   # or whatever module your .so exports
+    _fortran_class_name_   = 'TExponentialQuintessence'
+
+
+    def set_params(self, V0 = 3e-120, gamma = 3.235e-3, n_exp = 3.0):
+        self.gamma = gamma
+        self.V0 = V0
+        self.n_exp = n_exp
+        return self
+
+
 
 # short names for models that support w/wa
-F2003Class._class_names.update({"fluid": DarkEnergyFluid, "ppf": DarkEnergyPPF})
+F2003Class._class_names.update({"fluid": DarkEnergyFluid,
+                                 "ppf": DarkEnergyPPF,
+                                 "early": EarlyQuintessence,
+                                 "exponential": ExponentialQuintessence}
+                                 )

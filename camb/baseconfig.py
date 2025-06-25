@@ -4,7 +4,7 @@ import inspect
 import os.path as osp
 import platform
 import sys
-from ctypes import POINTER, Structure, byref, c_bool, c_double, c_float, c_int
+from ctypes import POINTER, Structure, byref, c_bool, c_double, c_float, c_int, c_char_p
 from typing import Sequence, TypeAlias
 
 import numpy as np
@@ -465,6 +465,7 @@ class CAMBStructureMeta(type(Structure)):
             c_double: "float64",
             c_int: "integer",
             c_float: "float32",
+            c_char_p: "char",
             AllocatableArrayDouble: "float64 array",
             AllocatableArrayInt: "integer array",
             ctypes.c_void_p: "pointer",

@@ -31,7 +31,7 @@
     ! General base class. Specific implemenetations should inherit, defining Vofphi and setting up
     ! initial conditions and interpolation tables
     type, extends(TDarkEnergyModel) :: TQuintessence
-        integer :: DebugLevel = 0 !higher then zero for some debug output to console
+        integer :: DebugLevel = 1 !higher then zero for some debug output to console
         real(dl) :: astart = 1e-7_dl
         real(dl) :: integrate_tol = 1e-6_dl
         real(dl), dimension(:), allocatable :: sampled_a, phi_a, phidot_a
@@ -49,6 +49,7 @@
     procedure :: BackgroundDensityAndPressure => TQuintessence_BackgroundDensityAndPressure
     procedure :: EvolveBackground
     procedure :: EvolveBackgroundLog
+    procedure :: GetOmegaFromInitial 
     procedure, private :: phidot_start => TQuintessence_phidot_start
     end type TQuintessence
 
@@ -74,14 +75,38 @@
     procedure, nopass :: SelfPointer => TEarlyQuintessence_SelfPointer
     procedure, private :: fdeAta
     procedure, private :: fde_peak
-    procedure, private :: check_error
+    procedure, private :: check_error_early
     procedure :: calc_zc_fde
 
     end type TEarlyQuintessence
 
+    type, extends(TQuintessence) :: TExponentialQuintessence
+        real(dl) :: V0 = 3d-120
+        real(dl) :: gamma = 0.003235_dl
+        real(dl) :: n_exp = 3._dl
+        real(dl) :: omega_tol = 0.01
+
+        real(dl) :: frac_lambda0 = 0._dl
+        integer :: npoints = 5000 
+        integer :: min_steps_per_osc = 10
+        real(dl), dimension(:), allocatable :: fde, ddfde
+        logical :: search_for_initialphi = .false. 
+        logical :: init_failed_flag = .false. 
+
+
+    contains
+    procedure :: Vofphi => TExponentialQuintessence_VofPhi
+    procedure :: Init => TExponentialQuintessence_Init
+    procedure :: ReadParams => TExponentialQuintessence_ReadParams
+    procedure, nopass :: PythonClass => TExponentialQuintessence_PythonClass
+    procedure, nopass :: SelfPointer => TExponentialQuintessence_SelfPointer
+    procedure, private :: check_error
+
+    end type TExponentialQuintessence
+
     procedure(TClassDverk) :: dverk
 
-    public TQuintessence, TEarlyQuintessence
+    public TQuintessence, TEarlyQuintessence, TExponentialQuintessence
     contains
 
     function VofPhi(this, phi, deriv)
@@ -461,7 +486,7 @@
         sampled_a(ix)=exp(aend)
         a2 = sampled_a(ix)**2
         call dverk(this,NumEqs,EvolveBackgroundLog,afrom,y,aend,this%integrate_tol,ind,c,NumEqs,w)
-        if (.not. this%check_error(exp(afrom), exp(aend))) return
+        if (.not. this%check_error_early(exp(afrom), exp(aend))) return
         call EvolveBackgroundLog(this,NumEqs,aend,y,w(:,1))
         phi_a(ix)=y(1)
         phidot_a(ix)=y(2)/a2
@@ -512,7 +537,7 @@
         a2 =aend**2
         this%sampled_a(ix)=aend
         call dverk(this,NumEqs,EvolveBackground,afrom,y,aend,this%integrate_tol,ind,c,NumEqs,w)
-        if (.not. this%check_error(afrom, aend)) return
+        if (.not. this%check_error_early(afrom, aend)) return
         call EvolveBackground(this,NumEqs,aend,y,w(:,1))
         this%phi_a(ix)=y(1)
         this%phidot_a(ix)=y(2)/a2
@@ -550,7 +575,7 @@
 
     end subroutine TEarlyQuintessence_Init
 
-    logical function check_error(this, afrom, aend)
+    logical function check_error_early(this, afrom, aend)
     class(TEarlyQuintessence) :: this
     real(dl) afrom, aend
 
@@ -558,11 +583,11 @@
         write(*,*) 'TEarlyQuintessence error integrating', afrom, aend
         write(*,*) this%n, this%f, this%m, this%theta_i
         stop
-        check_error = .false.
+        check_error_early = .false.
         return
     end if
-    check_error= .true.
-    end function check_error
+    check_error_early= .true.
+    end function check_error_early
 
     logical function fde_peak(this, peak, xlo, xhi, Flo, Fhi, ddFlo, ddFhi)
     class(TEarlyQuintessence) :: this
@@ -673,7 +698,7 @@
         sampled_a(ix)=exp(aend)
         a2 = sampled_a(ix)**2
         call dverk(this,NumEqs,EvolveBackgroundLog,afrom,y,aend,this%integrate_tol,ind,c,NumEqs,w)
-        if (.not. this%check_error(exp(afrom), exp(aend))) return
+        if (.not. this%check_error_early(exp(afrom), exp(aend))) return
         call EvolveBackgroundLog(this,NumEqs,aend,y,w(:,1))
         fde(ix) = 1/((this%state%grho_no_de(sampled_a(ix)) +  this%frac_lambda0*this%State%grhov*a2**2) &
             /((0.5d0*y(2)**2/a2 + a2**2*this%Vofphi(y(1),0))) + 1)
@@ -747,23 +772,489 @@
 
     end subroutine TEarlyQuintessence_SelfPointer
 
+    function TExponentialQuintessence_VofPhi(this, phi, deriv) result(VofPhi)
+    class(TExponentialQuintessence) :: this
+    real(dl) phi, VofPhi
+    integer deriv
+    real(dl) :: V_0, gamma, n_exp
+    real(dl), parameter :: units = MPC_in_sec**2 /Tpl**2
 
-    !real(dl) function GetOmegaFromInitial(this, astart,phi,phidot,atol)
-    !!Get omega_de today given particular conditions phi and phidot at a=astart
-    !class(TQuintessence) :: this
-    !real(dl), intent(IN) :: astart, phi,phidot, atol
-    !integer, parameter ::  NumEqs=2
-    !real(dl) c(24),w(NumEqs,9), y(NumEqs), ast
-    !integer ind, i
-    !
-    !ast=astart
-    !ind=1
-    !y(1)=phi
-    !y(2)=phidot*astart**2
-    !call dverk(this,NumEqs,EvolveBackground,ast,y,1._dl,atol,ind,c,NumEqs,w)
-    !call EvolveBackground(this,NumEqs,1._dl,y,w(:,1))
-    !
-    !GetOmegaFromInitial=(0.5d0*y(2)**2 + Vofphi(y(1),0))/this%State%grhocrit !(3*adot**2)
-    !
-    !end function GetOmegaFromInitial
+    V_0 = this%V0
+    gamma = this%gamma
+    n_exp = this%n_exp
+    
+    if (deriv == 0) then
+        ! Potential: V(phi)
+        VofPhi = units * V_0 * EXP(-gamma * phi**n_exp) 
+    else if (deriv == 1) then
+        ! First derivative: dV/dphi
+        VofPhi = units * V_0 * n_exp * EXP(-gamma * phi**n_exp) * (-gamma) * phi**(n_exp-1)
+    else if (deriv == 2) then
+        ! Second derivative: d²V/dphi²
+        VofPhi = units * V_0 * n_exp**2 * EXP(-gamma * phi**n_exp) * gamma**2 * phi**(2*n_exp-2) + &
+                 units * V_0 * n_exp * (n_exp-1) * EXP(-gamma * phi**n_exp) * (-gamma) * phi**(n_exp-2)
+    end if
+
+    end function TExponentialQuintessence_VofPhi
+
+    subroutine TExponentialQuintessence_Init(this, State)
+    use Powell
+    class(TExponentialQuintessence), intent(inout) :: this
+    class(TCAMBdata), intent(in), target :: State
+    real(dl) aend, afrom
+    integer, parameter ::  NumEqs=2
+    real(dl) c(24),w(NumEqs,9), y(NumEqs)
+    integer ind, i, ix
+    real(dl), parameter :: splZero = 0._dl
+    real(dl) lastsign, da_osc, last_a, a_c
+    real(dl) initial_phi, initial_phidot, a2
+    real(dl), dimension(:), allocatable :: sampled_a, phi_a, phidot_a, fde
+    integer npoints, tot_points, max_ix
+    logical has_peak
+    real(dl) fzero, xzero
+    integer iflag, iter
+    Type(TTimer) :: Timer
+    Type(TNEWUOA) :: Minimize
+    real(dl), parameter :: units = MPC_in_sec**2 /Tpl**2 
+
+	real(dl) :: astart, atol, deltaphi, initial_phi2, intial_phi3, om, om1, om2, om3, phi_small, phi_large, phi, phistep, initialexp ! variables to find good initial conditions
+	real(dl) :: om_small, om_large
+	logical :: OK
+	real(dl) :: w_phi !   - equation of state
+	real(dl) :: fmatter, frad !   - matter and radiation fractions. Since the background is evolved here I can output the energy fractions
+    real(dl) :: local_phi0_amp
+    real(dl) :: omega_minus_test, omega_zero_test, omega_plus_test
+    real(dl) :: phi_try_expand, omega_try_expand
+    integer  :: max_expand_steps, current_expand_step
+    real(dl) :: phi_mid_bisect, om_mid_bisect
+    real(dl) :: current_phi_low, current_phi_high, current_om_low, current_om_high
+    integer  :: max_bisection_iter
+    real(dl) :: bisection_tol_phi, bisection_tol_omega
+    logical :: search_positive
+    logical :: output_background_phi = .false. 
+    character(len=50) :: output_background_phi_filename = 'background_phi.txt'
+! Reuse existing: initial_phi, initial_phidot, astart, atol, om1, om2, phi_small, phi_large, om_small, om_large, OK, iter
+
+    !Make interpolation table, etc,
+    !At this point massive neutrinos have been initialized
+    !so grho_no_de can be used to get density and pressure of other components at scale factor a
+
+    call this%TQuintessence%Init(State)
+
+    ! Always ensure search_for_initialphi is disabled to prevent premature stopping
+    this%search_for_initialphi = .false.
+    this%init_failed_flag = .false. ! Initialize flag to false
+    
+    ! Simply print out the input parameters
+    if (this%DebugLevel > 0) then
+        write(*,*) '====== Quintessence Parameter Values ======'
+        write(*,*) 'V0 (param1) =', this%V0
+        write(*,*) 'gamma (param2) =', this%gamma
+        write(*,*) 'n_exp (param3) =', this%n_exp
+        write(*,*) 'Omega_de target =', this%state%Omega_de
+        write(*,*) '=========================================='
+    end if
+    this%dloga = (-this%log_astart)/(this%npoints-1)
+
+    !use log spacing in a up to max_a_log, then linear. Switch where step matches
+    this%max_a_log = 1.d0/this%npoints/(exp(this%dloga)-1)
+    npoints = (log(this%max_a_log)-this%log_astart)/this%dloga + 1
+
+    if (allocated(this%phi_a)) then
+        deallocate(this%phi_a,this%phidot_a)
+        deallocate(this%ddphi_a,this%ddphidot_a, this%sampled_a)
+    end if
+    allocate(phi_a(npoints),phidot_a(npoints), sampled_a(npoints), fde(npoints))
+! YX modified init function start
+    astart=1d-9
+    atol=1d-8
+	if (this%search_for_initialphi .eqv. .true.) then
+        !   - This code bit outputs omega_phi in terms of initial_phi and stops the code. This is done in order to calibrate the binary search initial window and to
+        ! check if there are ambiguities in the initial conditions
+        open(unit=13, file='initialphisearch2.txt', form='formatted',status='replace')
+        
+        write(13, *) "initial_phi	Omega_de"
+        write(13, '(2e15.6)') initial_phi, this%GetOmegaFromInitial(astart, initial_phi, 0._dl, atol)
+        phistep = 1.d-6
+        initialexp = -100._dl
+        ! print *, MPC_in_sec**2 /Tpl**2
+        do i= 1,1000
+            initial_phi = 1.d-20 + i*1.d-21
+            write(13, '(2e15.6)') initial_phi, this%GetOmegaFromInitial(astart, initial_phi, 0._dl, atol)
+        end do
+        close(13)
+        stop "Forced stop - outputted omega_de x initial_phi. To undo this, set search_for_initialphi to .false."
+    end if
+    local_phi0_amp = 10.0_dl     ! Nominal test amplitude (in M_pl units)
+    max_expand_steps = 60        ! Max steps for expansion
+    this%init_failed_flag = .false. ! Reset flag
+
+    if (this%DebugLevel > 0) then
+        write(*,*) 'DEBUG ADAPTIVE: Target Omega_de = ', this%state%Omega_de
+        write(*,*) 'DEBUG ADAPTIVE: Testing with local_phi0_amp = ', local_phi0_amp
+        write(*,*) 'DEBUG ADAPTIVE: astart = ', astart, ', atol = ', atol
+    end if
+
+    ! Evaluate at phi = -local_phi0_amp, 0, +local_phi0_amp
+    initial_phidot   = astart * this%phidot_start(-local_phi0_amp)
+    omega_minus_test = this%GetOmegaFromInitial(astart, -local_phi0_amp, initial_phidot, atol)
+
+    initial_phidot   = astart * this%phidot_start(0.0_dl)
+    omega_zero_test  = this%GetOmegaFromInitial(astart,  0.0_dl, initial_phidot, atol)
+
+    initial_phidot   = astart * this%phidot_start(+local_phi0_amp)
+    omega_plus_test  = this%GetOmegaFromInitial(astart, +local_phi0_amp, initial_phidot, atol)
+
+    if (this%DebugLevel > 0) then
+        if (omega_minus_test == omega_plus_test) then
+            write(*,*) 'DEBUG ADAPTIVE: Omega(0) =', omega_zero_test
+            write(*,*) 'DEBUG ADAPTIVE: Omega(+)','', local_phi0_amp,') =', omega_plus_test
+        else
+            write(*,*) 'DEBUG ADAPTIVE: Omega(-', local_phi0_amp,') =', omega_minus_test
+            write(*,*) 'DEBUG ADAPTIVE: Omega(0) =', omega_zero_test
+            write(*,*) 'DEBUG ADAPTIVE: Omega(+', local_phi0_amp,') =', omega_plus_test
+        end if
+    end if
+
+    ! 2) Attempt to find initial bracket [phi_small, phi_large]
+    OK = .false.
+
+    ! Check simple brackets
+    if ((omega_zero_test - this%state%Omega_de) * (omega_plus_test - this%state%Omega_de) < 0.0_dl) then
+        phi_small = 0.0_dl; om_small = omega_zero_test
+        phi_large = local_phi0_amp; om_large = omega_plus_test
+        OK = .true.
+    else if ((omega_minus_test - this%state%Omega_de) * (omega_zero_test - this%state%Omega_de) < 0.0_dl) then
+        phi_small = -local_phi0_amp; om_small = omega_minus_test
+        phi_large = 0.0_dl;        om_large = omega_zero_test
+        OK = .true.
+    end if
+
+    if (.not. OK) then
+        if (this%DebugLevel > 0) write(*,*) 'DEBUG ADAPTIVE: No initial bracket. Expanding...'
+
+        ! Decide search direction: negative only if both minus and zero below target
+        if (omega_minus_test < this%state%Omega_de .and. omega_zero_test < this%state%Omega_de) then
+            search_positive = .false.
+        else
+            search_positive = .true.
+        end if
+
+        ! Initialize bracket at phi=0
+        phi_small = 0.0_dl; om_small = omega_zero_test
+        phi_large = 0.0_dl; om_large = omega_zero_test
+
+        ! Start expansion
+        if (search_positive) then
+            phi_try_expand = local_phi0_amp*2.0_dl
+        else
+            phi_try_expand = -local_phi0_amp*2.0_dl
+        end if
+
+        do current_expand_step = 1, max_expand_steps
+            initial_phidot    = astart*this%phidot_start(phi_try_expand)
+            omega_try_expand  = this%GetOmegaFromInitial(astart, phi_try_expand, initial_phidot, atol)
+            if (this%DebugLevel > 0) write(*,*) 'EXPAND step=',current_expand_step,' phi=',phi_try_expand,' Omega=',omega_try_expand
+
+            if (search_positive) then
+                if ((omega_try_expand - this%state%Omega_de)*(om_small - this%state%Omega_de) < 0.0_dl) then
+                    phi_large = phi_try_expand; om_large = omega_try_expand; OK = .true.; exit
+                end if
+                if (phi_try_expand > phi_small .and. abs(omega_try_expand - this%state%Omega_de) > abs(om_small - this%state%Omega_de)) then
+                    phi_small = phi_try_expand; om_small = omega_try_expand
+                end if
+            else
+                if ((omega_try_expand - this%state%Omega_de)*(om_large - this%state%Omega_de) < 0.0_dl) then
+                    phi_small = phi_try_expand; om_small = omega_try_expand; OK = .true.; exit
+                end if
+                if (phi_try_expand < phi_large .and. abs(omega_try_expand - this%state%Omega_de) > abs(om_large - this%state%Omega_de)) then
+                    phi_large = phi_try_expand; om_large = omega_try_expand
+                end if
+            end if
+            ! Step outward
+            phi_try_expand = phi_try_expand * 2.0_dl
+        end do
+
+        if (.not. OK) then
+            if (this%DebugLevel > 0) write(*,*) 'WARNING ADAPTIVE: Expansion failed after', max_expand_steps, 'steps.'
+            this%init_failed_flag = .true.
+        end if
+    end if
+
+    if (this%init_failed_flag) return
+
+    ! Ensure phi_small < phi_large
+    if (phi_small > phi_large) then
+        phi_try_expand = phi_small; phi_small = phi_large; phi_large = phi_try_expand
+        phi_try_expand = om_small;   om_small = om_large;     om_large = phi_try_expand
+        if (this%DebugLevel > 0) write(*,*) 'DEBUG ADAPTIVE: Swapped bracket endpoints.'
+    end if
+
+    current_phi_low = phi_small
+    current_om_low  = om_small
+    current_phi_high = phi_large
+    current_om_high  = om_large
+
+    if (this%DebugLevel > 0) then
+        write(*,*) "DEBUG ADAPTIVE: Final bracket for bisection: phi_low=", current_phi_low, " om_low=", current_om_low, &
+                   " phi_high=", current_phi_high, " om_high=", current_om_high
+    end if
+
+    ! Final check of the bracket before bisection
+    if (.not. ((current_om_low - this%state%Omega_de) * (current_om_high - this%state%Omega_de) < 0.0_dl) ) then
+        if (this%DebugLevel > 0) then
+            write(*,*) 'TExponentialQuintessence_Init: Final Adaptive Bracket is NOT valid for bisection.'
+            write(*,*) '  phi_low =', current_phi_low, '  om_low =', current_om_low
+            write(*,*) '  phi_high =', current_phi_high, '  om_high =', current_om_high
+            write(*,*) '  Target Omega_de: ', this%state%Omega_de
+            ! Add detailed debug prints for this specific failure case (optional, can be verbose)
+            print *, "DEBUG (Invalid Bisection Bracket Check): V0  = ", this%V0
+            print *, "DEBUG (Invalid Bisection Bracket Check): grhocrit (from CAMB state) = ", this%State%grhocrit
+        end if
+        this%init_failed_flag = .true.
+        return
+    end if
+
+    ! 3) Bisection to find the root (sets 'initial_phi')
+    max_bisection_iter = 100  
+    bisection_tol_phi = 1.d-7         
+    bisection_tol_omega = this%omega_tol
+
+    OK = .false. ! Reset for bisection convergence status
+
+    if (abs(current_om_low - this%state%Omega_de) < bisection_tol_omega) then
+        initial_phi = current_phi_low
+        OK = .true.
+        if (this%DebugLevel > 0) write(*,*) 'Bisection Converged (low bound is solution): initial_phi = ', initial_phi, ' Omega = ', current_om_low
+    else if (abs(current_om_high - this%state%Omega_de) < bisection_tol_omega) then
+        initial_phi = current_phi_high
+        OK = .true.
+        if (this%DebugLevel > 0) write(*,*) 'Bisection Converged (high bound is solution): initial_phi = ', initial_phi, ' Omega = ', current_om_high
+    end if
+
+    if (.not. OK) then 
+        do iter = 1, max_bisection_iter 
+            phi_mid_bisect = (current_phi_low + current_phi_high) / 2.0_dl
+            
+            if (phi_mid_bisect == current_phi_low .or. phi_mid_bisect == current_phi_high) then
+                if (this%DebugLevel > 0) write(*,*) 'Bisection interval too small or phi_mid_bisect stuck at iter=', iter,'. Taking current mid.'
+                initial_phi = phi_mid_bisect 
+                OK = .true.
+                exit
+            endif
+
+            initial_phidot = astart * this%phidot_start(phi_mid_bisect)
+            om_mid_bisect = this%GetOmegaFromInitial(astart, phi_mid_bisect, initial_phidot, atol)
+
+            if (this%DebugLevel > 1) then
+                 write(*,*) 'Bisection Iter:', iter, ' Trying phi_mid =', phi_mid_bisect, ' om_mid=', om_mid_bisect, &
+                            ' Bracket [',current_phi_low,',',current_phi_high,'] om_bracket [',current_om_low,',',current_om_high,']'
+            end if
+
+            if (abs(om_mid_bisect - this%state%Omega_de) < bisection_tol_omega .or. &
+                abs(current_phi_high - current_phi_low)/2.0_dl < bisection_tol_phi * max(1.0_dl, abs(phi_mid_bisect))) then
+                initial_phi = phi_mid_bisect 
+                OK = .true.
+                if (this%DebugLevel > 0) then
+                    write(*,*) 'Bisection Converged: final initial_phi = ', initial_phi,  &
+                               ' Omega_de(phi) = ', om_mid_bisect, ' Target Omega_de = ', this%state%Omega_de, ' Iterations: ', iter
+                end if
+                exit
+            end if
+
+            if ((om_mid_bisect - this%state%Omega_de) * (current_om_low - this%state%Omega_de) > 0.0_dl) then
+                current_phi_low = phi_mid_bisect 
+                current_om_low = om_mid_bisect
+            else
+                current_phi_high = phi_mid_bisect 
+                current_om_high = om_mid_bisect
+            end if
+        end do 
+
+        if (.not. OK) then
+             initial_phi = (current_phi_low + current_phi_high) / 2.0_dl 
+             if (this%DebugLevel > 0) then
+                 write(*,*) 'TExponentialQuintessence_Init: Bisection for initial_phi did not converge. Taking midpoint as best guess.'
+                 write(*,*) '  Final initial_phi = ', initial_phi
+                 write(*,*) '  Last bracket: [phi_low, Omega_low] = [', current_phi_low, ',', current_om_low, ']'
+                 write(*,*) '                [phi_high, Omega_high]= [', current_phi_high, ',', current_om_high, ']'
+             end if
+        end if
+    end if
+    if (this%init_failed_flag) then
+        if (this%DebugLevel > 0) write(*,*) 'TExponentialQuintessence_Init: Returning early due to init_failed_flag.'
+        return
+    end if
+
+    y(1)=initial_phi
+    initial_phidot =  this%astart*this%phidot_start(initial_phi)
+    y(2)= initial_phidot*this%astart**2
+
+    phi_a(1)=y(1)
+    phidot_a(1)=y(2)/this%astart**2
+    sampled_a(1)=this%astart
+    da_osc = 1 ! Won't use
+    last_a = this%astart
+    max_ix =0
+
+    ind=1
+    afrom=this%log_astart
+
+	! Modifying to output background phi(a)
+	if (output_background_phi .eqv. .true.) then
+		open(unit=50, file=output_background_phi_filename, form='formatted', status='replace')
+		write(50, *) "a		phi		phidot		fde		w	1+z	fmatter	frad"
+	end if
+    do i=1, npoints-1
+        aend = this%log_astart + this%dloga*i
+        ix = i+1
+        sampled_a(ix)=exp(aend)
+        a2 = sampled_a(ix)**2
+        call dverk(this,NumEqs,EvolveBackgroundLog,afrom,y,aend,this%integrate_tol,ind,c,NumEqs,w)
+        if (.not. this%check_error(exp(afrom), exp(aend))) return
+        call EvolveBackgroundLog(this,NumEqs,aend,y,w(:,1))
+        phi_a(ix)=y(1)
+        phidot_a(ix)=y(2)/a2
+
+        ! fde is the dark energy fraction
+        fde(ix) = 1/((this%state%grho_no_de(sampled_a(ix)) +  this%frac_lambda0*this%State%grhov*a2**2) &
+            /(a2*(0.5d0* phidot_a(ix)**2 + a2*this%Vofphi(phi_a(ix),0))) + 1)
+
+		fmatter = this%state%grho_matter(sampled_a(ix)) / (this%state%grho_no_de(sampled_a(ix)) + (a2*(0.5d0* phidot_a(ix)**2 + a2*this%Vofphi(phi_a(ix),0))))
+
+		frad = this%state%grho_radiation(sampled_a(ix))/(this%state%grho_no_de(sampled_a(ix)) + (a2*(0.5d0* phidot_a(ix)**2 + a2*this%Vofphi(phi_a(ix),0))))
+
+		! w_phi is the quintessence Eos parameter
+		w_phi = (phidot_a(ix)**2/2 - a2*this%Vofphi(phi_a(ix),0))/(phidot_a(ix)**2/2 + a2*this%Vofphi(phi_a(ix),0))
+
+		if (output_background_phi .eqv. .true.) then ! Output background evolution
+			write(50, '(8e16.6)') sampled_a(ix), phi_a(ix), phidot_a(ix), fde(ix), w_phi, 1._dl/sampled_a(ix), fmatter, frad
+		end if
+		
+		! Also won't need this if
+        if (sampled_a(ix)*(exp(this%dloga)-1)*this%min_steps_per_osc > da_osc) then
+            !Step size getting too big to sample oscillations well
+            exit
+        end if
+
+    end do
+
+    ! Do remaining steps with linear spacing in a, trying to be small enough
+    this%npoints_log = ix
+    this%max_a_log = sampled_a(ix)
+    this%da = min(this%max_a_log *(exp(this%dloga)-1), &
+        da_osc/this%min_steps_per_osc, (1- this%max_a_log)/(this%npoints-this%npoints_log))
+    this%npoints_linear = int((1- this%max_a_log)/ this%da)+1
+    this%da = (1- this%max_a_log)/this%npoints_linear
+
+    tot_points = this%npoints_log+this%npoints_linear
+    allocate(this%phi_a(tot_points),this%phidot_a(tot_points))
+    allocate(this%ddphi_a(tot_points),this%ddphidot_a(tot_points))
+    allocate(this%sampled_a(tot_points), this%fde(tot_points), this%ddfde(tot_points))
+    this%sampled_a(1:ix) = sampled_a(1:ix)
+    this%phi_a(1:ix) = phi_a(1:ix)
+    this%phidot_a(1:ix) = phidot_a(1:ix)
+    this%sampled_a(1:ix) = sampled_a(1:ix)
+    this%fde(1:ix) = fde(1:ix)
+
+    ind=1
+    afrom = this%max_a_log
+    do i=1, this%npoints_linear
+        ix = this%npoints_log + i
+        aend = this%max_a_log + this%da*i
+        a2 =aend**2
+        this%sampled_a(ix)=aend
+        call dverk(this,NumEqs,EvolveBackground,afrom,y,aend,this%integrate_tol,ind,c,NumEqs,w)
+        if (.not. this%check_error(afrom, aend)) return
+        call EvolveBackground(this,NumEqs,aend,y,w(:,1))
+        this%phi_a(ix)=y(1)
+        this%phidot_a(ix)=y(2)/a2
+
+        this%fde(ix) = 1/((this%state%grho_no_de(aend) +  this%frac_lambda0*this%State%grhov*a2**2) &
+            /(a2*(0.5d0* this%phidot_a(ix)**2 + a2*this%Vofphi(y(1),0))) + 1)
+
+		w_phi = (0.5d0 * this%phidot_a(ix)**2 - a2*this%Vofphi(this%phi_a(ix),0))/(0.5d0 * this%phidot_a(ix)**2 + a2*this%Vofphi(this%phi_a(ix),0))
+
+		fmatter = this%state%grho_matter(this%sampled_a(ix)) / (this%state%grho_no_de(this%sampled_a(ix)) + (a2*(0.5d0* this%phidot_a(ix)**2 + a2*this%Vofphi(this%phi_a(ix),0))))
+
+		frad = this%state%grho_radiation(this%sampled_a(ix))/(this%state%grho_no_de(this%sampled_a(ix)) + (a2*(0.5d0* this%phidot_a(ix)**2 + a2*this%Vofphi(this%phi_a(ix),0))))
+
+		if (output_background_phi .eqv. .true.) then ! Output background evolution
+			write(50, '(8e16.6)') this%sampled_a(ix), this%phi_a(ix), this%phidot_a(ix), this%fde(ix), w_phi, 1._dl/this%sampled_a(ix), fmatter, frad
+		end if
+
+    end do
+    if (output_background_phi .eqv. .true.) then
+		close(50)
+	end if
+	
+    call spline(this%sampled_a,this%phi_a,tot_points,splZero,splZero,this%ddphi_a)
+    call spline(this%sampled_a,this%phidot_a,tot_points,splZero,splZero,this%ddphidot_a)
+    call spline(this%sampled_a,this%fde,tot_points,splZero,splZero,this%ddfde)
+
+    end subroutine TExponentialQuintessence_Init
+
+    logical function check_error(this, afrom, aend)
+    class(TExponentialQuintessence) :: this
+    real(dl) afrom, aend
+
+    if (global_error_flag/=0) then
+        write(*,*) 'TExponentialQuintessence error integrating', afrom, aend
+        write(*,*) this%V0, this%gamma, this%n_exp
+        stop
+        check_error = .false.
+        return
+    end if
+    check_error= .true.
+    end function check_error
+
+    subroutine TExponentialQuintessence_ReadParams(this, Ini)
+    use IniObjects
+    class(TExponentialQuintessence) :: this
+    class(TIniFile), intent(in) :: Ini
+
+    this%V0 = Ini%Read_Double('V0', 0.d0)
+    this%gamma = Ini%Read_Double('gamma', 0.d0)
+    this%n_exp = Ini%Read_Double('n_exp', 0.d0)
+
+    
+    end subroutine TExponentialQuintessence_ReadParams
+
+    function TExponentialQuintessence_PythonClass()
+    character(LEN=:), allocatable :: TExponentialQuintessence_PythonClass
+
+    TExponentialQuintessence_PythonClass = 'ExponentialQuintessence'
+
+    end function TExponentialQuintessence_PythonClass
+
+    subroutine TExponentialQuintessence_SelfPointer(cptr,P)
+    use iso_c_binding
+    Type(c_ptr) :: cptr
+    Type (TExponentialQuintessence), pointer :: PType
+    class (TPythonInterfacedClass), pointer :: P
+
+    call c_f_pointer(cptr, PType)
+    P => PType
+
+    end subroutine TExponentialQuintessence_SelfPointer
+
+
+    real(dl) function GetOmegaFromInitial(this, astart,phi,phidot,atol)
+    !Get omega_de today given particular conditions phi and phidot at a=astart
+    class(TQuintessence) :: this
+    real(dl), intent(IN) :: astart, phi,phidot, atol
+    integer, parameter ::  NumEqs=2
+    real(dl) c(24),w(NumEqs,9), y(NumEqs), ast
+    integer ind, i
+    
+    ast=astart
+    ind=1
+    y(1)=phi
+    y(2)=phidot*astart**2
+    call dverk(this,NumEqs,EvolveBackground,ast,y,1._dl,atol,ind,c,NumEqs,w)
+    call EvolveBackground(this,NumEqs,1._dl,y,w(:,1))
+    
+    GetOmegaFromInitial=(0.5d0*y(2)**2 + this%Vofphi(y(1),0))/this%State%grhocrit !(3*adot**2)
+    
+    end function GetOmegaFromInitial
     end module Quintessence
