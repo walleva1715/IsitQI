@@ -77,9 +77,9 @@
     procedure, private :: fde_peak
     procedure, private :: check_error_early
     procedure :: calc_zc_fde
-
     end type TEarlyQuintessence
 
+    ! YX: ISITQI modified start
     type, extends(TQuintessence) :: TExponentialQuintessence
         real(dl) :: V0 = 3d-120
         real(dl) :: gamma = 0.003235_dl
@@ -103,12 +103,14 @@
     procedure, private :: check_error
 
     end type TExponentialQuintessence
+    ! YX: ISITQI modified end
 
     procedure(TClassDverk) :: dverk
-
+    ! YX: ISITQI modified start
     public TQuintessence, TEarlyQuintessence, TExponentialQuintessence
     contains
-
+    ! YX: ISITQI modified end
+    
     function VofPhi(this, phi, deriv)
     !Get the quintessence potential as function of phi
     !The input variable phi is sqrt(8*Pi*G)*psi, where psi is the field
@@ -772,6 +774,7 @@
 
     end subroutine TEarlyQuintessence_SelfPointer
 
+    ! YX: ISITQI modified start
     function TExponentialQuintessence_VofPhi(this, phi, deriv) result(VofPhi)
     class(TExponentialQuintessence) :: this
     real(dl) phi, VofPhi
@@ -1257,4 +1260,5 @@
     GetOmegaFromInitial=(0.5d0*y(2)**2 + this%Vofphi(y(1),0))/this%State%grhocrit !(3*adot**2)
     
     end function GetOmegaFromInitial
+    ! YX: ISITQI modified end
     end module Quintessence

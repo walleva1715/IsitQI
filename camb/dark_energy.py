@@ -229,6 +229,7 @@ class EarlyQuintessence(Quintessence):
             self.zc = zc
             self.fde_zc = fde_zc
 
+# YX: ISITQI modified start
 @fortran_class
 class ExponentialQuintessence(Quintessence):
     r"""
@@ -268,3 +269,4 @@ F2003Class._class_names.update({"fluid": DarkEnergyFluid,
                                  "early": EarlyQuintessence,
                                  "exponential": ExponentialQuintessence}
                                  )
+# YX: ISITQI modified end

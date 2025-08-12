@@ -266,8 +266,10 @@
     procedure :: SetParams => CAMBdata_SetParams
     procedure :: Free => CAMBdata_Free
     procedure :: grho_no_de
+    ! YX: ISITQI modified start
         procedure :: grho_matter
         procedure :: grho_radiation
+    ! YX: ISITQI modified end
     procedure :: GetReionizationOptDepth
     procedure :: rofChi
     procedure :: cosfunc
@@ -1243,7 +1245,7 @@
     end if
 
     end function grho_no_de
-
+    ! YX: ISITQI modified start
     function grho_matter(this, a) result(grhoa2)
     !  Return 8*pi*G*rho_no_de*a**4 where rho_no_de includes everything except dark energy.
     class(CAMBdata) :: this
@@ -1272,7 +1274,8 @@
     end if
 
 	end function grho_radiation
-
+    ! YX: ISITQI modified end
+    
     function GetReionizationOptDepth(this)
     class(CAMBdata) :: this
     real(dl) GetReionizationOptDepth

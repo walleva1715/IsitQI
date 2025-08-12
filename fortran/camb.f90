@@ -410,8 +410,10 @@
         allocate (TAxionEffectiveFluid::P%DarkEnergy)
     else if (DarkEneryModel == 'EARLYQUINTESSENCE') then
         allocate (TEarlyQuintessence::P%DarkEnergy)
+    ! YX: ISITQI modified start
     else if (DarkEneryModel == 'EXPONENTIALQUINTESSENCE') then
         allocate (TExponentialQuintessence::P%DarkEnergy)
+    ! YX: ISITQI modified end
     else
         ErrMsg = 'Unknown dark energy model: '//trim(DarkEneryModel)
         return
